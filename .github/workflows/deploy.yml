@@ -1,0 +1,76 @@
+name: Build resume and deploy GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: true
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: resume
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql
+          coverage: none
+      - name: Enable GitHub Pages
+        uses: actions/configure-pages@v5
+      - name: Load resume data into MySQL
+        run: mysql --host=127.0.0.1 --user=root --password=root resume < schema.sql
+      - name: Render the PHP pages for GitHub Pages
+        run: |
+          cat > config.php <<'PHP'
+          <?php
+          return [
+              'host' => '127.0.0.1',
+              'database' => 'resume',
+              'username' => 'root',
+              'password' => 'root',
+              'charset' => 'utf8mb4',
+          ];
+          PHP
+          mkdir -p public
+          php index.php > public/index.html
+          php education.php > public/education.html
+          php projects.php > public/projects.html
+          php personal.php > public/personal.html
+          for page in public/*.html; do
+            sed -i 's/\.php"/\.html"/g' "$page"
+          done
+          cp style.css app.js profile-photo.jpg public/
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: public
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
